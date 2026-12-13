@@ -441,3 +441,5 @@
   .nav-link{padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}
   .nav-link::after{left:auto;right:4px;bottom:50%}
 }
+/* Keep the full name readable across the existing responsive hero layout. */
+.hero-name{font-size:clamp(36px,7vw,80px)}

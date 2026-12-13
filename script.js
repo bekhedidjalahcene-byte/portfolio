@@ -7,6 +7,22 @@
   const menu = document.querySelector('.menu-toggle');
   const nav = document.querySelector('.nav');
   const themeToggle = document.querySelector('.theme-toggle');
+  const scrollUpdates = [];
+  let scrollFrame = 0;
+
+  function scheduleScrollUpdates() {
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      scrollUpdates.forEach(update => update());
+    });
+  }
+
+  function addScrollUpdate(update) {
+    scrollUpdates.push(update);
+    if (scrollUpdates.length === 1) window.addEventListener('scroll', scheduleScrollUpdates, { passive: true });
+    scheduleScrollUpdates();
+  }
 
   function initStarfield() {
     let canvas = document.querySelector('.starfield');
@@ -22,6 +38,9 @@
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const mobileQuery = window.matchMedia('(max-width: 700px)');
     const particles = [];
+    const maxFps = 45;
+    const minFrameInterval = 1000 / maxFps;
+    const maxConnections = 5;
     let width = 0, height = 0, frame = 0, previous = 0, light = false;
     let palette = null;
     const colors = {
@@ -45,7 +64,7 @@
       canvas.style.height = `${height}px`;
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const count = Math.max(24, Math.min(mobileQuery.matches ? 52 : 118,
+      const count = Math.max(24, Math.min(mobileQuery.matches ? 35 : 85,
         Math.round((width * height) / (mobileQuery.matches ? 15000 : 10500))));
       while (particles.length > count) particles.pop();
       while (particles.length < count) {
@@ -97,28 +116,61 @@
 
       const maxDistance = mobileQuery.matches ? 92 : 112;
       const maxDistanceSq = maxDistance * maxDistance;
+      const cellSize = maxDistance;
+      const columns = Math.ceil(width / cellSize);
+      const cells = new Map();
+      const connections = new Uint8Array(particles.length);
+      for (let i = 0; i < particles.length; i++) {
+        const star = particles[i];
+        const cellX = Math.floor(star.x / cellSize);
+        const cellY = Math.floor(star.y / cellSize);
+        const key = cellY * columns + cellX;
+        let bucket = cells.get(key);
+        if (!bucket) cells.set(key, bucket = []);
+        bucket.push(i);
+      }
       for (let i = 0; i < particles.length; i++) {
         const a = particles[i];
-        for (let j = i + 1; j < particles.length; j++) {
-          const b = particles[j];
-          const dx = a.x - b.x, dy = a.y - b.y;
-          const distanceSq = dx * dx + dy * dy;
-          if (distanceSq >= maxDistanceSq) continue;
-          const distance = Math.sqrt(distanceSq);
-          const alpha = (1 - distance / maxDistance) * (light ? .075 : .14);
-          context.beginPath();
-          context.strokeStyle = light ? `rgba(55,135,160,${alpha})` : `rgba(86,190,225,${alpha})`;
-          context.lineWidth = .65;
-          context.moveTo(a.x, a.y);
-          context.lineTo(b.x, b.y);
-          context.stroke();
+        if (connections[i] >= maxConnections) continue;
+        const cellX = Math.floor(a.x / cellSize);
+        const cellY = Math.floor(a.y / cellSize);
+        for (let offsetY = -1; offsetY <= 1 && connections[i] < maxConnections; offsetY++) {
+          for (let offsetX = -1; offsetX <= 1 && connections[i] < maxConnections; offsetX++) {
+            const neighborX = cellX + offsetX;
+            const neighborY = cellY + offsetY;
+            if (neighborX < 0 || neighborX >= columns || neighborY < 0) continue;
+            const bucket = cells.get(neighborY * columns + neighborX);
+            if (!bucket) continue;
+            for (const j of bucket) {
+              if (j <= i || connections[j] >= maxConnections) continue;
+              const b = particles[j];
+              const dx = a.x - b.x, dy = a.y - b.y;
+              const distanceSq = dx * dx + dy * dy;
+              if (distanceSq >= maxDistanceSq) continue;
+              const distance = Math.sqrt(distanceSq);
+              const alpha = (1 - distance / maxDistance) * (light ? .075 : .14);
+              context.beginPath();
+              context.strokeStyle = light ? `rgba(55,135,160,${alpha})` : `rgba(86,190,225,${alpha})`;
+              context.lineWidth = .65;
+              context.moveTo(a.x, a.y);
+              context.lineTo(b.x, b.y);
+              context.stroke();
+              connections[i]++;
+              connections[j]++;
+              if (connections[i] >= maxConnections) break;
+            }
+          }
         }
       }
     }
 
     const animate = timestamp => {
       if (document.hidden || motionQuery.matches) { frame = 0; return; }
-      const delta = previous ? Math.min(timestamp - previous, 40) : 16;
+      if (previous && timestamp - previous < minFrameInterval) {
+        frame = requestAnimationFrame(animate);
+        return;
+      }
+      const delta = previous ? Math.min(timestamp - previous, 100) : minFrameInterval;
       previous = timestamp;
       draw(delta);
       frame = requestAnimationFrame(animate);
@@ -216,17 +268,10 @@
       }), { rootMargin: '-35% 0px -55% 0px' });
       sections.forEach(section => sectionObserver.observe(section));
     }
-    let ticking = false;
-    const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        header?.classList.toggle('scrolled', window.scrollY > 24);
-        ticking = false;
-      });
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    addScrollUpdate(() => {
+      const scrolled = window.scrollY > 24;
+      if (header?.classList.contains('scrolled') !== scrolled) header?.classList.toggle('scrolled', scrolled);
+    });
   }
 
   function initSectionTools() {
@@ -282,14 +327,14 @@
       window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
     });
 
-    const updateVisibility = () => {
+    addScrollUpdate(() => {
       const pastHero = hero.getBoundingClientRect().bottom <= 0;
-      topButton.classList.toggle('visible', pastHero);
-      topButton.setAttribute('aria-hidden', String(!pastHero));
-      topButton.tabIndex = pastHero ? 0 : -1;
-    };
-    window.addEventListener('scroll', updateVisibility, { passive: true });
-    updateVisibility();
+      if (topButton.classList.contains('visible') !== pastHero) topButton.classList.toggle('visible', pastHero);
+      const ariaHidden = String(!pastHero);
+      if (topButton.getAttribute('aria-hidden') !== ariaHidden) topButton.setAttribute('aria-hidden', ariaHidden);
+      const tabIndex = pastHero ? 0 : -1;
+      if (topButton.tabIndex !== tabIndex) topButton.tabIndex = tabIndex;
+    });
   }
 
   function initHeroPanels() {
