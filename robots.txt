@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bekhedidjalahcene-byte.github.io/portfolio/sitemap.xml
